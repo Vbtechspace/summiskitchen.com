@@ -689,6 +689,16 @@
   .optin input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--brand);cursor:pointer;}
   .optin small{display:block;color:#777;font-size:12px;margin-top:2px;}
   .privacy-note{margin:-6px 0 14px;font-size:11.5px;line-height:1.4;color:#888;}
+  .lead-box[hidden]{display:none;}
+  .lead-box{margin:14px 0 4px;background:var(--surface-2);border-radius:14px;padding:14px;}
+  .lead-box h3{margin:0 0 2px;font-size:1rem;}
+  .lead-box p.lead-s{margin:0 0 10px;font-size:0.82rem;color:var(--ink-muted);line-height:1.4;}
+  .lead-box input[type="text"],.lead-box input[type="tel"]{width:100%;box-sizing:border-box;margin:0 0 8px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--surface,#fff);color:var(--ink);}
+  .lead-box .lead-hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0;}
+  .lead-box .lead-go{width:100%;border:0;border-radius:10px;padding:11px 12px;font:inherit;font-weight:700;background:var(--brand);color:#fff;cursor:pointer;}
+  .lead-box .lead-go[disabled]{opacity:.6;cursor:default;}
+  .lead-box .lead-m{margin:8px 0 0;font-size:0.82rem;min-height:1em;}
+  .lead-box .optin{margin:0 0 10px;}
   .consent{position:fixed;left:12px;right:12px;bottom:calc(150px + env(safe-area-inset-bottom,0px));z-index:60;max-width:520px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px 14px;font-size:12.5px;line-height:1.45;color:#444;}
   .consent[hidden]{display:none;}
   .consent-actions{display:flex;gap:8px;margin-top:10px;}
@@ -900,6 +910,16 @@
     <button type="button" class="promo-close" id="promoClose" aria-label="Dismiss offer">
       <svg class="icon" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg>
     </button>
+  </div>
+  <div class="lead-box" id="leadBox">
+    <h3>Get offers on WhatsApp</h3>
+    <p class="lead-s">Leave your name and mobile number and we will send you our offers. You can stop any time by replying STOP.</p>
+    <input type="text" id="leadName" placeholder="Your name" maxlength="60" autocomplete="name">
+    <input type="tel" id="leadPhone" placeholder="10-digit mobile number" inputmode="numeric" autocomplete="tel">
+    <input type="text" id="leadWeb" class="lead-hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <label class="optin" for="leadOpt"><input type="checkbox" id="leadOpt"><span>Yes, send me offers on WhatsApp<small>Optional. See our <a href="privacy.html">privacy policy</a>.</small></span></label>
+    <button type="button" class="lead-go" id="leadGo">Send me offers</button>
+    <p class="lead-m" id="leadMsg" aria-live="polite"></p>
   </div>
   <div id="catalog"></div>
 
@@ -2150,6 +2170,7 @@
   var CUSTOMER_LOG_URL = "https://script.google.com/macros/s/AKfycbySCmRqknFQpb-cYp2lhTiDqRRg9BUH36LMj84nkyzsZ_o-d2MvY3jOrqag70HzKqA0AQ/exec";
   function logCustomer(paid){
     if (!CUSTOMER_LOG_URL) return;
+    try { if (window.summisNoteSource) window.summisNoteSource(formattedPhone(phoneField.value).replace(/\D/g, "").slice(-10), currentOrderNo); } catch (e) {}
     try {
       var items = Object.keys(cart).map(function(id){ return cart[id] + "x " + allItems[id].name; }).join(", ");
       var t = cartTotals();
@@ -3103,6 +3124,53 @@
     render();
   })();
 
+})();
+</script>
+<script>
+(function(){
+  // Where signups and ad-source notes are saved (our Google Sheet). Empty = feature off.
+  var LEAD_URL = "https://script.google.com/macros/s/AKfycbwJqcoV9kIffvplbgh_dHCjQHkP7a46rLKQXSdBCnA8zxLqEWX830fEpW8glat-UkViBQ/exec";
+  var SRC_KEY = "summis_src_v1";
+  function readSource(){
+    try {
+      var q = new URLSearchParams(location.search), found = null;
+      var us = (q.get("utm_source") || "").toLowerCase(), camp = q.get("utm_campaign") || q.get("utm_content") || "";
+      if (q.get("fbclid") || /^(facebook|fb|ig|instagram|meta)$/.test(us)) found = { src: "Meta ad", camp: camp };
+      else if (us) found = { src: us.replace(/[^a-z0-9 _-]/g, "").slice(0, 30), camp: camp };
+      if (found) { found.camp = String(found.camp).slice(0, 60); localStorage.setItem(SRC_KEY, JSON.stringify(found)); }
+    } catch (e) {}
+  }
+  readSource();
+  window.summisSource = function(){
+    try { return JSON.parse(localStorage.getItem(SRC_KEY) || "null") || {}; } catch (e) { return {}; }
+  };
+  function post(o){
+    if (!LEAD_URL) return;
+    try { fetch(LEAD_URL, { method: "POST", mode: "no-cors", keepalive: true, headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(o) }); } catch (e) {}
+  }
+  // called when an order is placed: tells us which ad (if any) brought this mobile number
+  window.summisNoteSource = function(phone, order){
+    var s = window.summisSource();
+    if (!s.src) return;
+    post({ kind: "source", phone: phone, order: order || "", src: s.src, camp: s.camp || "" });
+  };
+  if (!LEAD_URL) { var lb = document.getElementById("leadBox"); if (lb) lb.hidden = true; }
+  var go = document.getElementById("leadGo"), msg = document.getElementById("leadMsg");
+  function say(t, ok){ msg.textContent = t; msg.style.color = ok ? "#2e7d32" : "#b3261d"; }
+  go.addEventListener("click", function(){
+    var name = document.getElementById("leadName").value.trim();
+    var ph = document.getElementById("leadPhone").value.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "").replace(/^0(?=\d{10}$)/, "");
+    if (!name) { say("Please enter your name.", false); return; }
+    if (!/^[6-9]\d{9}$/.test(ph)) { say("Please enter a valid 10-digit mobile number.", false); return; }
+    if (!document.getElementById("leadOpt").checked) { say("Please tick the box so we can send you offers.", false); return; }
+    if (!LEAD_URL) { say("Sign-up is not available right now.", false); return; }
+    var s = window.summisSource();
+    go.disabled = true;
+    post({ kind: "lead", name: name, phone: ph, optin: true, src: s.src || "", camp: s.camp || "", web: document.getElementById("leadWeb").value });
+    if (window.fbq) { try { fbq("track", "Lead"); } catch (e) {} }
+    say("Thank you! We will send you our offers on WhatsApp.", true);
+    document.getElementById("leadName").value = ""; document.getElementById("leadPhone").value = "";
+  });
 })();
 </script>
 <div class="consent" id="consentBar" role="dialog" aria-label="Cookie choice" hidden>
