@@ -781,6 +781,11 @@
   .menu-row{display:flex;align-items:baseline;gap:8px;margin:6px 0;}
   .menu-row span.mi{font-size:0.98rem;font-weight:400;line-height:1.35;}
   .menu-oos{font-size:0.78rem;color:#B3261E;font-weight:600;}
+  .item-card.oos .item-thumb img{filter:grayscale(1);opacity:.55}
+  .item-card.oos h3,.item-card.oos .item-desc{opacity:.6}
+  .oos-tag{display:inline-block;background:#F2E6D3;color:#B3261E;border:1px solid rgba(179,38,30,.35);border-radius:9px;padding:6px 12px;font-weight:700;font-size:0.8rem}
+  #stockNote{position:fixed;left:12px;right:12px;bottom:84px;z-index:60;background:#40200E;color:#F7ECDD;border-radius:12px;padding:12px 14px;font-size:0.88rem;box-shadow:0 10px 30px -12px rgba(0,0,0,.5)}
+  #stockNote[hidden]{display:none}
   #menuDays{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;}
   #menuDays button{padding:8px 0;text-align:center;font-size:0.8rem;}
   .chips button:disabled{opacity:.55;cursor:not-allowed;background:#EFE6DA;}
@@ -1098,7 +1103,7 @@
           <li>Prices shown are current at the time of ordering and may change without prior notice.</li>
           <li id="termsPlans">Meal plans: available only within 1 km of our kitchen.</li>
           <li id="termsOffers">Offers: discounts are applied automatically at checkout.</li>
-          <li>Delivery is free up to 8&nbsp;km from our kitchen; beyond that, &#8377;15/km is added and shown in your cart before you check out. We currently deliver up to 20&nbsp;km from our kitchen &mdash; message us on WhatsApp if you're further away and want to check for an exception.</li>
+          <li>Delivery is free up to 5&nbsp;km from our kitchen; beyond that, &#8377;15/km is added and shown in your cart before you check out. We currently deliver up to 20&nbsp;km from our kitchen &mdash; message us on WhatsApp if you're further away and want to check for an exception.</li>
           <li>Delivery times are estimates; actual delivery may vary with traffic, weather or order volume.</li>
           <li>Online payments: if you pay online, the payment is processed securely by Razorpay (UPI, cards, netbanking). We never see or store your card or bank details. If an order is cancelled by us or a payment succeeds but the order cannot be accepted, the amount is refunded to the original payment method, usually within 5&ndash;7 working days.</li>
           <li>Cancellations are accepted only before we start preparing your order; once preparation begins, the order can&#39;t be cancelled or refunded.</li>
@@ -1674,6 +1679,7 @@
 
   // ---------- cart state (must exist before the catalog renders qty controls) ----------
   var cart = {};
+  var OOS = {}; // items switched off from stock.html (item id -> true); empty = everything in stock
   try {
     var saved = localStorage.getItem("summis_cart_v1");
     if (saved) cart = JSON.parse(saved) || {};
@@ -1711,6 +1717,7 @@
   })();
 
   function setQty(id, qty){
+    if (qty > 0 && OOS[String(id).split("__")[0]]) return; // sold out right now
     if (qty <= 0) delete cart[id];
     else cart[id] = qty;
     saveCart();
@@ -1721,6 +1728,7 @@
   }
 
   function paintQtyControl(slot, item){
+    if (OOS[String(item.id).split("__")[0]]) { slot.innerHTML = "<span class=\"oos-tag\">Sold out</span>"; return; }
     var qty = cart[item.id] || 0;
     if (qty === 0){
       slot.innerHTML = "<button class=\"add-btn\" type=\"button\">Add</button>";
@@ -2168,6 +2176,51 @@
   // Customer list: on checkout, name + mobile + offers choice are saved to our Google Sheet
   // (used only for order follow-up and, if ticked, WhatsApp offers). Empty URL = feature off.
   var CUSTOMER_LOG_URL = "https://script.google.com/macros/s/AKfycbySCmRqknFQpb-cYp2lhTiDqRRg9BUH36LMj84nkyzsZ_o-d2MvY3jOrqag70HzKqA0AQ/exec";
+
+  // ---------- live stock: items switched off in stock.html show 'Sold out' here within a minute ----------
+  // The list comes from the 'Stock' tab of the customer Google Sheet (via the same Apps Script).
+  // If it cannot be reached, everything stays orderable.
+  function showStockNote(t){
+    var n = document.getElementById("stockNote");
+    if (!n) { n = document.createElement("div"); n.id = "stockNote"; document.body.appendChild(n); }
+    n.textContent = t; n.hidden = false;
+    clearTimeout(n._t); n._t = setTimeout(function(){ n.hidden = true; }, 8000);
+  }
+  function applyStock(offList){
+    var next = {};
+    (offList || []).forEach(function(id){ next[String(id)] = true; });
+    OOS = next;
+    CATEGORIES.forEach(function(cat){
+      cat.items.forEach(function(item){
+        var card = document.getElementById("item-" + item.id);
+        if (card) card.classList.toggle("oos", !!OOS[item.id]);
+      });
+    });
+    var removed = [];
+    Object.keys(cart).forEach(function(id){
+      if (OOS[id.split("__")[0]] && allItems[id]) { removed.push(allItems[id].name); delete cart[id]; }
+    });
+    if (removed.length) {
+      saveCart();
+      showStockNote("Sorry, just sold out and removed from your cart: " + removed.join(", ") + ".");
+    }
+    updateAllQtyControls();
+    updateCartBar();
+    renderDrawer();
+  }
+  function fetchStock(){
+    if (!CUSTOMER_LOG_URL) return;
+    fetch(CUSTOMER_LOG_URL + "?action=stock&t=" + Date.now(), { cache: "no-store" })
+      .then(function(r){ return r.text(); })
+      .then(function(t){
+        var j = null; try { j = JSON.parse(t); } catch (e) {}
+        if (j && Array.isArray(j.off)) applyStock(j.off);
+      })
+      .catch(function(){});
+  }
+  fetchStock();
+  setInterval(fetchStock, 60000);
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) fetchStock(); });
   function logCustomer(paid){
     if (!CUSTOMER_LOG_URL) return;
     try { if (window.summisNoteSource) window.summisNoteSource(formattedPhone(phoneField.value).replace(/\D/g, "").slice(-10), currentOrderNo); } catch (e) {}

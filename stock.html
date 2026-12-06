@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Summi's Kitchen Stock</title>
+<link rel="manifest" href="stock-manifest.json">
+<link rel="apple-touch-icon" href="logo-180.png">
+<link rel="icon" href="logo-32.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Summi Stock">
+<meta name="theme-color" content="#40200E">
+<style>
+  :root{--bg:#FBF5EC;--surface:#fff;--ink:#2B1508;--muted:#8A6A50;--brand:#A8391F;--line:rgba(43,21,8,.14);--head:#40200E;--ok:#2e7d32;--off:#B3261E}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+  header{position:sticky;top:0;z-index:5;background:var(--head);color:#F7ECDD;padding:12px 14px calc(10px)}
+  header h1{margin:0;font-size:1.05rem}
+  header .sub{font-size:.8rem;opacity:.85;margin-top:2px}
+  .tools{display:flex;gap:8px;margin-top:10px}
+  .tools input{flex:1;min-width:0;border:none;border-radius:10px;padding:10px 12px;font-size:1rem}
+  .tools button{border:none;border-radius:10px;padding:10px 12px;font-weight:700;background:#F1DCB2;color:#40200E;font-size:.85rem}
+  main{padding:8px 12px 90px;max-width:680px;margin:0 auto}
+  h2{font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:18px 4px 6px}
+  .row{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+  .row .name{flex:1;min-width:0;font-weight:600;line-height:1.25}
+  .row .st{display:block;font-size:.76rem;font-weight:700;margin-top:3px;color:var(--ok)}
+  .row.off{background:#FDECEA;border-color:rgba(179,38,30,.35)}
+  .row.off .st{color:var(--off)}
+  .row.busy{opacity:.6}
+  .sw{position:relative;flex:none;width:58px;height:34px}
+  .sw input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+  .sw .tr{position:absolute;inset:0;border-radius:34px;background:#C9BBAA;transition:.15s}
+  .sw .tr::after{content:"";position:absolute;top:3px;left:3px;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:.15s}
+  .sw input:checked + .tr{background:var(--ok)}
+  .sw input:checked + .tr::after{transform:translateX(24px)}
+  #gate{max-width:360px;margin:18vh auto 0;padding:0 20px;text-align:center}
+  #gate input{width:100%;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:1.2rem;text-align:center;letter-spacing:.2em}
+  #gate button{margin-top:12px;width:100%;border:none;border-radius:12px;padding:14px;background:var(--brand);color:#fff;font-size:1rem;font-weight:700}
+  #gate p{color:var(--muted);font-size:.9rem}
+  #msg{color:var(--off);min-height:1.2em;font-size:.9rem;margin-top:8px}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--head);color:#F7ECDD;padding:10px 16px;border-radius:12px;font-size:.88rem;opacity:0;pointer-events:none;transition:.2s}
+  #toast.show{opacity:1}
+  .link{background:none;border:none;color:var(--muted);text-decoration:underline;font-size:.8rem;padding:6px}
+  .foot{text-align:center;margin-top:18px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="gate" hidden>
+  <h1 style="margin:0 0 6px">Summi's Kitchen Stock</h1>
+  <p>Enter your stock PIN to continue.</p>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+  <button id="pinGo" type="button">Open</button>
+  <div id="msg"></div>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>Stock on website</h1>
+    <div class="sub" id="count">Loading…</div>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Search item" autocomplete="off">
+      <button id="allOn" type="button">All in stock</button>
+    </div>
+  </header>
+  <main id="list"></main>
+  <div class="foot"><button class="link" id="logout" type="button">Lock this app</button></div>
+</div>
+<div id="toast"></div>
+
+<script>
+(function(){
+  var API = "https://script.google.com/macros/s/AKfycbySCmRqknFQpb-cYp2lhTiDqRRg9BUH36LMj84nkyzsZ_o-d2MvY3jOrqag70HzKqA0AQ/exec";
+  var KEY = "sk_stock_pin_v1";
+  var CATS = [{"cat": "Love for Chicken", "items": [{"id": "chicken-chawal-combo", "name": "Chawal Chicken Combo"}, {"id": "chicken-special-curry", "name": "Special Chicken Curry"}, {"id": "chicken-rumali-roti-combo", "name": "Rumali Roti Chicken Curry Combo"}, {"id": "chicken-budget-thali", "name": "Classic Budget Non-Veg Thali"}, {"id": "bihari-litti-chicken-combo", "name": "Bihari Litti (Sattu Stuffed) Chicken Combo"}]}, {"cat": "Love for Fish", "items": [{"id": "fish-chawal-combo", "name": "Chawal Fish Curry (Rohu) Combo"}, {"id": "fish-curry-rohu", "name": "Fish Curry (Fresh Rohu)"}, {"id": "fish-fry-rohu", "name": "Home like Fish Fry (Fresh Rohu)"}, {"id": "fish-curry-thali-rumali", "name": "Classic Fish Curry Thali"}]}, {"cat": "Love for Egg", "items": [{"id": "egg-homestyle-curry", "name": "Best Seller Home Style Egg Curry"}, {"id": "egg-chawal-combo", "name": "Homestyle Chawal Egg Curry Combo"}, {"id": "egg-rumali-combo", "name": "Spicy Egg Curry & Rumali Roti Combo"}, {"id": "egg-curry-thali", "name": "Egg Curry Thali"}]}, {"cat": "Family Packs", "items": [{"id": "family-pack", "name": "Chicken Family Pack (serves 3–4)"}, {"id": "fish-family-pack", "name": "Fish Family Pack (serves 3–4)"}, {"id": "egg-family-pack", "name": "Egg Family Pack (serves 3–4)"}]}, {"cat": "Roti & Rice", "items": [{"id": "rumali-roti", "name": "Rumali Roti"}, {"id": "plain-rice", "name": "Plain Rice"}]}, {"cat": "Accompaniments", "items": [{"id": "boondi-raita", "name": "Boondi Raita"}, {"id": "gulab-jamun", "name": "Gulab Jamun (1 Piece)"}, {"id": "salad", "name": "Salad"}, {"id": "plain-curd", "name": "Plain Curd/Dahi"}]}, {"cat": "Beverages", "items": [{"id": "coca-cola", "name": "Coca-Cola 250 ml Bottle"}, {"id": "lahori-zeera", "name": "Lahori Jeera Masala Soda (160 ml)"}]}];
+  var pin = "", off = {};
+  function $(id){ return document.getElementById(id); }
+  function toast(t){ var e = $("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(e._t); e._t = setTimeout(function(){ e.classList.remove("show"); }, 2200); }
+  function call(params){
+    var qs = Object.keys(params).map(function(k){ return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
+    return fetch(API + "?" + qs + "&t=" + Date.now(), { cache: "no-store" }).then(function(r){ return r.text(); }).then(function(t){ return JSON.parse(t); });
+  }
+  function showGate(m){ $("app").hidden = true; $("gate").hidden = false; $("msg").textContent = m || ""; $("pin").focus(); }
+  function enter(){ $("gate").hidden = true; $("app").hidden = false; build(); load(); }
+  function tryPin(p, silent){
+    return call({ action: "checkpin", pin: p }).then(function(j){
+      if (j && j.ok) { pin = p; try { localStorage.setItem(KEY, p); } catch (e) {} enter(); }
+      else { try { localStorage.removeItem(KEY); } catch (e) {} showGate(silent ? "" : "Wrong PIN. Please try again."); }
+    }).catch(function(){ showGate("Could not reach the server. Check your internet and try again."); });
+  }
+  $("pinGo").addEventListener("click", function(){ var p = $("pin").value.trim(); if (p) tryPin(p); });
+  $("pin").addEventListener("keydown", function(e){ if (e.key === "Enter") $("pinGo").click(); });
+  $("logout").addEventListener("click", function(){ try { localStorage.removeItem(KEY); } catch (e) {} pin = ""; $("pin").value = ""; showGate(""); });
+
+  function build(){
+    var h = "";
+    CATS.forEach(function(c){
+      h += "<h2>" + c.cat + "</h2>";
+      c.items.forEach(function(i){
+        h += '<label class="row" data-id="' + i.id + '" data-name="' + i.name.toLowerCase().replace(/"/g, "") + '">' +
+             '<span class="name">' + i.name + '<span class="st">In stock</span></span>' +
+             '<span class="sw"><input type="checkbox" checked><span class="tr"></span></span></label>';
+      });
+    });
+    $("list").innerHTML = h;
+    $("list").querySelectorAll(".row").forEach(function(row){
+      var cb = row.querySelector("input");
+      cb.addEventListener("change", function(){ toggle(row, cb); });
+    });
+  }
+  function paint(){
+    var n = 0;
+    $("list").querySelectorAll(".row").forEach(function(row){
+      var isOff = !!off[row.getAttribute("data-id")];
+      row.classList.toggle("off", isOff);
+      row.querySelector("input").checked = !isOff;
+      row.querySelector(".st").textContent = isOff ? "SOLD OUT on website" : "In stock";
+      if (isOff) n++;
+    });
+    $("count").textContent = n ? (n + " item" + (n === 1 ? "" : "s") + " sold out") : "Everything is in stock";
+  }
+  function load(){
+    call({ action: "stock" }).then(function(j){
+      off = {}; (j.off || []).forEach(function(id){ off[id] = true; }); paint();
+    }).catch(function(){ toast("Could not load. Pull down to retry."); });
+  }
+  function toggle(row, cb){
+    var id = row.getAttribute("data-id"), name = row.querySelector(".name").firstChild.textContent;
+    var on = cb.checked;
+    row.classList.add("busy");
+    call({ action: "setstock", pin: pin, id: id, name: name, on: on ? "1" : "0" }).then(function(j){
+      row.classList.remove("busy");
+      if (j && j.ok) { off = {}; (j.off || []).forEach(function(x){ off[x] = true; }); paint(); toast(name + (on ? " is back in stock" : " is sold out")); }
+      else if (j && j.error === "pin") { showGate("PIN changed. Enter the new PIN."); }
+      else { cb.checked = !on; toast("Not saved. Try again."); }
+    }).catch(function(){ row.classList.remove("busy"); cb.checked = !on; toast("No internet. Not saved."); });
+  }
+  $("allOn").addEventListener("click", function(){
+    if (!Object.keys(off).length) { toast("Everything is already in stock"); return; }
+    if (!confirm("Mark ALL items in stock?")) return;
+    call({ action: "setstock", pin: pin, id: "ALL", on: "1" }).then(function(j){
+      if (j && j.ok) { off = {}; paint(); toast("All items in stock"); } else toast("Not saved. Try again.");
+    }).catch(function(){ toast("No internet. Not saved."); });
+  });
+  $("q").addEventListener("input", function(){
+    var v = this.value.trim().toLowerCase();
+    $("list").querySelectorAll(".row").forEach(function(r){ r.hidden = v && r.getAttribute("data-name").indexOf(v) === -1; });
+  });
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden && pin) load(); });
+
+  if ("serviceWorker" in navigator) { try { navigator.serviceWorker.register("sw.js"); } catch (e) {} }
+  var saved = ""; try { saved = localStorage.getItem(KEY) || ""; } catch (e) {}
+  if (saved) tryPin(saved, true); else showGate("");
+})();
+</script>
+</body>
+</html>
