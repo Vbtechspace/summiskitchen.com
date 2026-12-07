@@ -1679,7 +1679,8 @@
 
   // ---------- cart state (must exist before the catalog renders qty controls) ----------
   var cart = {};
-  var OOS = {}; // items switched off from stock.html (item id -> true); empty = everything in stock
+  var OOS = {}; // switched off from stock.html: a whole item id, or "item__variant" for one size; empty = everything in stock
+  function isOOS(id){ id = String(id); return !!(OOS[id] || OOS[id.split("__")[0]]); }
   try {
     var saved = localStorage.getItem("summis_cart_v1");
     if (saved) cart = JSON.parse(saved) || {};
@@ -1717,7 +1718,7 @@
   })();
 
   function setQty(id, qty){
-    if (qty > 0 && OOS[String(id).split("__")[0]]) return; // sold out right now
+    if (qty > 0 && isOOS(id)) return; // sold out right now
     if (qty <= 0) delete cart[id];
     else cart[id] = qty;
     saveCart();
@@ -1728,7 +1729,7 @@
   }
 
   function paintQtyControl(slot, item){
-    if (OOS[String(item.id).split("__")[0]]) { slot.innerHTML = "<span class=\"oos-tag\">Sold out</span>"; return; }
+    if (isOOS(item.id)) { slot.innerHTML = "<span class=\"oos-tag\">Sold out</span>"; return; }
     var qty = cart[item.id] || 0;
     if (qty === 0){
       slot.innerHTML = "<button class=\"add-btn\" type=\"button\">Add</button>";
@@ -1776,7 +1777,12 @@
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     catNav.appendChild(btn);
+  });
 
+  var catalogIO = null;
+  function buildCatalog(){
+    catalog.innerHTML = "";
+  CATEGORIES.forEach(function(cat){
     var section = document.createElement("section");
     section.className = "cat";
     section.id = "sec-" + cat.id;
@@ -1804,6 +1810,13 @@
     section.appendChild(list);
     catalog.appendChild(section);
   });
+    if (catalogIO) { try { catalogIO.disconnect(); } catch (e) {}
+      CATEGORIES.forEach(function(c){ var el = document.getElementById("sec-" + c.id); if (el) catalogIO.observe(el); });
+    }
+  }
+  // prices remembered from the last visit (live prices from the sheet), applied before the first draw
+  try { var pcache = JSON.parse(localStorage.getItem("sk_prices_v1") || "null"); if (pcache) applyPrices(pcache); } catch (e) {}
+  buildCatalog();
 
   // ---------- tap-to-expand item descriptions ----------
   function setUpDescToggles(){
@@ -1850,7 +1863,7 @@
       var moreHtml = "";
       if (extraVariants.length > 0) {
         var optionsHtml = extraVariants.map(function(v){
-          return "<option value=\"" + v.id + "\">" + v.label + " — ₹" + v.price + "</option>";
+          return "<option value=\"" + v.id + "\">" + variantOptionText(item, v) + "</option>";
         }).join("");
         moreHtml =
           "<div class=\"variant-more\">" +
@@ -2186,6 +2199,9 @@
     n.textContent = t; n.hidden = false;
     clearTimeout(n._t); n._t = setTimeout(function(){ n.hidden = true; }, 8000);
   }
+  function variantOptionText(item, v){
+    return v.label + " — " + (isOOS(item.id + "__" + v.id) ? "sold out" : "₹" + v.price);
+  }
   function applyStock(offList){
     var next = {};
     (offList || []).forEach(function(id){ next[String(id)] = true; });
@@ -2193,12 +2209,20 @@
     CATEGORIES.forEach(function(cat){
       cat.items.forEach(function(item){
         var card = document.getElementById("item-" + item.id);
-        if (card) card.classList.toggle("oos", !!OOS[item.id]);
+        if (!card) return;
+        var allOut = item.variants ? item.variants.every(function(v){ return isOOS(item.id + "__" + v.id); }) : isOOS(item.id);
+        card.classList.toggle("oos", allOut);
+        var sel = card.querySelector(".variant-select");
+        if (sel && item.variants) {
+          Array.prototype.forEach.call(sel.options, function(opt){
+            item.variants.forEach(function(v){ if (v.id === opt.value) opt.textContent = variantOptionText(item, v); });
+          });
+        }
       });
     });
     var removed = [];
     Object.keys(cart).forEach(function(id){
-      if (OOS[id.split("__")[0]] && allItems[id]) { removed.push(allItems[id].name); delete cart[id]; }
+      if (isOOS(id) && allItems[id]) { removed.push(allItems[id].name); delete cart[id]; }
     });
     if (removed.length) {
       saveCart();
@@ -2218,6 +2242,64 @@
       })
       .catch(function(){});
   }
+
+  // ---------- live prices: the 'Prices' tab of the customer Google Sheet overrides the built-in prices ----------
+  // Built-in prices (above) are the fallback. Last good prices are remembered on this phone, so repeat visitors
+  // see the right price immediately. If the sheet cannot be reached, nothing changes.
+  var PRICE_CACHE_KEY = "sk_prices_v1";
+  function applyPrices(map){
+    if (!map || typeof map !== "object") return false;
+    var changed = false;
+    function setP(obj, key){
+      var e = map[key];
+      if (!e || !(e[0] > 0)) return;
+      var w = Math.round(Number(e[0])), z = Math.round(Number(e[1])) || 0;
+      if (!isFinite(w) || w <= 0 || w > 9999) return;
+      if (obj.price !== w || (obj.zomato || 0) !== z) changed = true;
+      obj.price = w; if (z > 0) obj.zomato = z; else delete obj.zomato;
+    }
+    CATEGORIES.forEach(function(cat){
+      cat.items.forEach(function(item){
+        if (item.variants) {
+          item.variants.forEach(function(v){ setP(v, item.id + "__" + v.id); });
+        } else {
+          setP(item, item.id);
+        }
+      });
+    });
+    if (changed) {
+      CATEGORIES.forEach(function(cat){
+        cat.items.forEach(function(item){
+          if (item.variants) item.variants.forEach(function(v){
+            var a = allItems[item.id + "__" + v.id]; if (a) a.price = v.price;
+          });
+        });
+      });
+    }
+    return changed;
+  }
+  function refreshAfterPrices(){
+    buildCatalog();
+    try { setUpDescToggles(); } catch (e) {}
+    applyStock(Object.keys(OOS));
+    try { updateCartBar(); refreshOfferUses(); renderDrawer(); } catch (e) {}
+  }
+  function fetchPrices(){
+    if (!CUSTOMER_LOG_URL) return;
+    fetch(CUSTOMER_LOG_URL + "?action=prices&t=" + Date.now(), { cache: "no-store" })
+      .then(function(r){ return r.text(); })
+      .then(function(t){
+        var j = null; try { j = JSON.parse(t); } catch (e) {}
+        if (j && j.p && typeof j.p === "object" && Object.keys(j.p).length) {
+          try { localStorage.setItem(PRICE_CACHE_KEY, JSON.stringify(j.p)); } catch (e) {}
+          if (applyPrices(j.p)) refreshAfterPrices();
+        }
+      })
+      .catch(function(){});
+  }
+  fetchPrices();
+  setInterval(fetchPrices, 120000);
+
   fetchStock();
   setInterval(fetchStock, 60000);
   document.addEventListener("visibilitychange", function(){ if (!document.hidden) fetchStock(); });
@@ -2661,6 +2743,7 @@
   // ---------- scroll-spy for category nav ----------
   var navButtons = Array.prototype.slice.call(catNav.querySelectorAll("button"));
   var sections = CATEGORIES.map(function(c){ return document.getElementById("sec-" + c.id); });
+  // (after a live price refresh the sections are rebuilt and re-observed by buildCatalog)
 
   function setActive(id){
     navButtons.forEach(function(b){
@@ -2668,7 +2751,7 @@
     });
   }
   if (typeof window.IntersectionObserver === "function"){
-    var io = new IntersectionObserver(function(entries){
+    var io = catalogIO = new IntersectionObserver(function(entries){
       entries.forEach(function(entry){
         if (entry.isIntersecting) setActive(entry.target.id.replace("sec-", ""));
       });

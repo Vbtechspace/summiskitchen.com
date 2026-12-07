@@ -29,6 +29,18 @@
   .row.off{background:#FDECEA;border-color:rgba(179,38,30,.35)}
   .row.off .st{color:var(--off)}
   .row.busy{opacity:.6}
+  .grp{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:8px;overflow:hidden}
+  .grp .row{margin:0;border:none;border-radius:0;background:transparent}
+  .grp.off{background:#FDECEA;border-color:rgba(179,38,30,.35)}
+  .vars{border-top:1px solid var(--line);background:rgba(43,21,8,.025)}
+  .vars .row{padding:9px 14px 9px 26px;border-top:1px solid rgba(43,21,8,.07)}
+  .vars .row:first-child{border-top:none}
+  .vars .name{font-weight:500;font-size:.92rem}
+  .vars .row.off{background:#FDECEA}
+  .vars .row.locked{opacity:.45}
+  .vars .sw{width:50px;height:30px}
+  .vars .sw .tr::after{width:24px;height:24px}
+  .vars .sw input:checked + .tr::after{transform:translateX(20px)}
   .sw{position:relative;flex:none;width:58px;height:34px}
   .sw input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
   .sw .tr{position:absolute;inset:0;border-radius:34px;background:#C9BBAA;transition:.15s}
@@ -84,7 +96,7 @@
     return fetch(API + "?" + qs + "&t=" + Date.now(), { cache: "no-store" }).then(function(r){ return r.text(); }).then(function(t){ return JSON.parse(t); });
   }
   function showGate(m){ $("app").hidden = true; $("gate").hidden = false; $("msg").textContent = m || ""; $("pin").focus(); }
-  function enter(){ $("gate").hidden = true; $("app").hidden = false; build(); load(); }
+  function enter(){ $("gate").hidden = true; $("app").hidden = false; loadMenu().then(function(){ build(); load(); }); }
   function tryPin(p, silent){
     return call({ action: "checkpin", pin: p }).then(function(j){
       if (j && j.ok) { pin = p; try { localStorage.setItem(KEY, p); } catch (e) {} enter(); }
@@ -95,15 +107,48 @@
   $("pin").addEventListener("keydown", function(e){ if (e.key === "Enter") $("pinGo").click(); });
   $("logout").addEventListener("click", function(){ try { localStorage.removeItem(KEY); } catch (e) {} pin = ""; $("pin").value = ""; showGate(""); });
 
+  var MENU = null; // [{cat, items:[{id,name,vars:[{id,label}]}]}] from the Prices tab, else the built-in list
+  function esc(t){ return String(t).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function menuFromRows(rows){
+    var cats = [], cmap = {}, imap = {};
+    rows.forEach(function(r){
+      var key = r[0], cat = r[1] || "Menu", name = r[2] || key, size = r[3] || "";
+      var iid = key.split("__")[0];
+      if (!cmap[cat]) { cmap[cat] = { cat: cat, items: [] }; cats.push(cmap[cat]); }
+      var it = imap[iid];
+      if (!it) { it = { id: iid, name: name, vars: [] }; imap[iid] = it; cmap[cat].items.push(it); }
+      if (key.indexOf("__") > -1) it.vars.push({ id: key, label: size || key });
+    });
+    return cats;
+  }
+  function loadMenu(){
+    return call({ action: "prices" }).then(function(j){
+      if (j && j.rows && j.rows.length) MENU = menuFromRows(j.rows);
+    }).catch(function(){}).then(function(){
+      if (!MENU) MENU = CATS.map(function(c){ return { cat: c.cat, items: c.items.map(function(i){ return { id: i.id, name: i.name, vars: [] }; }) }; });
+    });
+  }
+  function switchHtml(){ return '<span class="sw"><input type="checkbox" checked><span class="tr"></span></span>'; }
   function build(){
     var h = "";
-    CATS.forEach(function(c){
-      h += "<h2>" + c.cat + "</h2>";
+    MENU.forEach(function(c){
+      h += '<section class="cat"><h2>' + esc(c.cat) + "</h2>";
       c.items.forEach(function(i){
-        h += '<label class="row" data-id="' + i.id + '" data-name="' + i.name.toLowerCase().replace(/"/g, "") + '">' +
-             '<span class="name">' + i.name + '<span class="st">In stock</span></span>' +
-             '<span class="sw"><input type="checkbox" checked><span class="tr"></span></span></label>';
+        var search = (i.name + " " + i.vars.map(function(v){ return v.label; }).join(" ")).toLowerCase();
+        h += '<div class="grp" data-item="' + esc(i.id) + '" data-search="' + esc(search) + '">' +
+             '<label class="row main" data-id="' + esc(i.id) + '" data-name="' + esc(i.name) + '">' +
+             '<span class="name">' + esc(i.name) + '<span class="st">In stock</span></span>' + switchHtml() + '</label>';
+        if (i.vars.length) {
+          h += '<div class="vars">';
+          i.vars.forEach(function(v){
+            h += '<label class="row var" data-id="' + esc(v.id) + '" data-name="' + esc(i.name + " (" + v.label + ")") + '">' +
+                 '<span class="name">' + esc(v.label) + '<span class="st">In stock</span></span>' + switchHtml() + '</label>';
+          });
+          h += '</div>';
+        }
+        h += '</div>';
       });
+      h += '</section>';
     });
     $("list").innerHTML = h;
     $("list").querySelectorAll(".row").forEach(function(row){
@@ -113,14 +158,29 @@
   }
   function paint(){
     var n = 0;
-    $("list").querySelectorAll(".row").forEach(function(row){
-      var isOff = !!off[row.getAttribute("data-id")];
-      row.classList.toggle("off", isOff);
-      row.querySelector("input").checked = !isOff;
-      row.querySelector(".st").textContent = isOff ? "SOLD OUT on website" : "In stock";
-      if (isOff) n++;
+    $("list").querySelectorAll(".grp").forEach(function(g){
+      var iid = g.getAttribute("data-item"), itemOff = !!off[iid];
+      var main = g.querySelector(".row.main");
+      main.classList.toggle("off", itemOff);
+      main.querySelector("input").checked = !itemOff;
+      var vrows = g.querySelectorAll(".row.var"), vOff = 0;
+      vrows.forEach(function(r){
+        var vo = !!off[r.getAttribute("data-id")];
+        if (vo) vOff++;
+        r.classList.toggle("off", vo && !itemOff);
+        r.classList.toggle("locked", itemOff);
+        r.querySelector("input").disabled = itemOff;
+        r.querySelector("input").checked = !vo && !itemOff;
+        r.querySelector(".st").textContent = itemOff ? "off with the whole item" : (vo ? "SOLD OUT on website" : "In stock");
+      });
+      var st = main.querySelector(".st");
+      if (itemOff) { st.textContent = "SOLD OUT on website (all sizes)"; n++; }
+      else if (vOff) { st.textContent = vOff + " of " + vrows.length + " sizes sold out"; n++; }
+      else st.textContent = "In stock";
+      g.classList.toggle("off", itemOff);
+      st.style.color = (itemOff) ? "" : (vOff ? "var(--off)" : "");
     });
-    $("count").textContent = n ? (n + " item" + (n === 1 ? "" : "s") + " sold out") : "Everything is in stock";
+    $("count").textContent = n ? (n + " item" + (n === 1 ? "" : "s") + " with sold-out stock") : "Everything is in stock";
   }
   function load(){
     call({ action: "stock" }).then(function(j){
@@ -128,7 +188,7 @@
     }).catch(function(){ toast("Could not load. Pull down to retry."); });
   }
   function toggle(row, cb){
-    var id = row.getAttribute("data-id"), name = row.querySelector(".name").firstChild.textContent;
+    var id = row.getAttribute("data-id"), name = row.getAttribute("data-name");
     var on = cb.checked;
     row.classList.add("busy");
     call({ action: "setstock", pin: pin, id: id, name: name, on: on ? "1" : "0" }).then(function(j){
@@ -147,9 +207,10 @@
   });
   $("q").addEventListener("input", function(){
     var v = this.value.trim().toLowerCase();
-    $("list").querySelectorAll(".row").forEach(function(r){ r.hidden = v && r.getAttribute("data-name").indexOf(v) === -1; });
+    $("list").querySelectorAll(".grp").forEach(function(g){ g.hidden = !!v && g.getAttribute("data-search").indexOf(v) === -1; });
+    $("list").querySelectorAll(".cat").forEach(function(sec){ sec.hidden = !!v && !sec.querySelector(".grp:not([hidden])"); });
   });
-  document.addEventListener("visibilitychange", function(){ if (!document.hidden && pin) load(); });
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden && pin && MENU) load(); });
 
   if ("serviceWorker" in navigator) { try { navigator.serviceWorker.register("sw.js"); } catch (e) {} }
   var saved = ""; try { saved = localStorage.getItem(KEY) || ""; } catch (e) {}
