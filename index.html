@@ -874,7 +874,7 @@
     </span>
     <span class="info-chip">
       <svg class="icon" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
-      25&ndash;30 min
+      30&ndash;50 min
     </span>
   </div>
 </header>
@@ -2130,10 +2130,32 @@
     checkoutHint.textContent = msg; updateCheckoutLink();
     checkoutHint.textContent = msg;
   }
-  function goWhatsApp(status, payId){
+  function whatsAppUrl(status, payId){
     var msg = lastMsgCore + "\n\n" + status + (payId ? ("\nPayment ID: " + payId) : "");
-    window.location.href = "https://wa.me/" + WA_NUMBER + "?text=" + encodeURIComponent(msg);
+    return "https://wa.me/" + WA_NUMBER + "?text=" + encodeURIComponent(msg);
   }
+  function goWhatsApp(status, payId){ window.location.href = whatsAppUrl(status, payId); }
+  // After a successful online payment: empty the cart (so it can never be paid twice), close the drawer and show a clear
+  // "Order placed" card with a button to reopen WhatsApp. Also resets the Pay button if the browser restores this page on Back.
+  function orderPlaced(no, amount, waUrl){
+    try {
+      Object.keys(cart).forEach(function(k){ delete cart[k]; });
+      saveCart(); updateAllQtyControls(); updateCartBar(); renderDrawer(); closeDrawer();
+    } catch (e) {}
+    paying = false; checkoutBtn.removeAttribute("aria-disabled");
+    var o = document.getElementById("orderDone");
+    if (!o) { o = document.createElement("div"); o.id = "orderDone"; document.body.appendChild(o); }
+    o.style.cssText = "position:fixed;inset:0;z-index:300;background:rgba(43,21,8,.75);display:flex;align-items:center;justify-content:center;padding:20px";
+    o.innerHTML = '<div style="background:#FBF5EC;color:#2B1508;border-radius:18px;max-width:360px;width:100%;padding:24px 20px;text-align:center;box-shadow:0 20px 50px -20px rgba(0,0,0,.6)">' +
+      '<div style="font-size:2.4rem;line-height:1;color:#2e7d32">&#10003;</div>' +
+      '<h2 style="margin:8px 0 6px;font-size:1.25rem">Order placed</h2>' +
+      '<p style="margin:0 0 14px;font-size:.95rem;line-height:1.4">We received your payment of &#8377;' + amount + ' for order #' + no + '. Your order details are being sent to us on WhatsApp.</p>' +
+      '<a id="orderDoneWa" style="display:block;background:#A8391F;color:#fff;text-decoration:none;font-weight:700;border-radius:12px;padding:13px">Open WhatsApp</a>' +
+      '<button id="orderDoneClose" type="button" style="margin-top:10px;background:none;border:none;color:#8A6A50;text-decoration:underline;font-size:.9rem;padding:8px">Close</button></div>';
+    document.getElementById("orderDoneWa").setAttribute("href", waUrl);
+    document.getElementById("orderDoneClose").addEventListener("click", function(){ o.parentNode.removeChild(o); });
+  }
+  window.addEventListener("pageshow", function(e){ if (e.persisted) { paying = false; try { updateCheckoutLink(); } catch (x) {} } });
   function startOnlinePayment(){
     if (paying) return;
     paying = true; checkoutBtn.setAttribute("aria-disabled", "true");
@@ -2155,12 +2177,15 @@
             modal: { ondismiss: function(){ if (paying && !succeeded) payFailed("Payment not completed. You have not been charged. Tap Pay to try again."); } },
             handler: function(resp){
               succeeded = true; paying = true; checkoutLabel.textContent = "Confirming payment…";
+              var placedNo = currentOrderNo, placedGrand = lastGrand;
               var done = function(verified){
                 var paid = (verified ? "PAID ONLINE (verified) " : "PAID ONLINE (verification pending) ") + resp.razorpay_payment_id;
                 logCustomer(paid);
                 if (window.fbq) { try { fbq('track', 'Purchase', { value: lastGrand, currency: 'INR' }); } catch (e) {} }
                 checkoutHint.textContent = "Payment received. Opening WhatsApp to send your order…";
-                goWhatsApp(verified ? "PAID ONLINE via Razorpay ✓ — no payment screenshot needed." : "PAID ONLINE via Razorpay — please confirm the payment in your dashboard.", resp.razorpay_payment_id);
+                var waUrl = whatsAppUrl(verified ? "PAID ONLINE via Razorpay ✓ — no payment screenshot needed." : "PAID ONLINE via Razorpay — please confirm the payment in your dashboard.", resp.razorpay_payment_id);
+                orderPlaced(placedNo, placedGrand, waUrl);
+                setTimeout(function(){ window.location.href = waUrl; }, 700);
               };
               fetch(CUSTOMER_LOG_URL + "?action=rzp_verify&order_id=" + encodeURIComponent(resp.razorpay_order_id) + "&payment_id=" + encodeURIComponent(resp.razorpay_payment_id) +
                     "&signature=" + encodeURIComponent(resp.razorpay_signature) + "&order=" + encodeURIComponent(currentOrderNo || ""))
@@ -2231,6 +2256,7 @@
     updateAllQtyControls();
     updateCartBar();
     renderDrawer();
+    try { if (window.__planStock) window.__planStock(); } catch (e) {}
   }
   function fetchStock(){
     if (!CUSTOMER_LOG_URL) return;
@@ -2238,7 +2264,7 @@
       .then(function(r){ return r.text(); })
       .then(function(t){
         var j = null; try { j = JSON.parse(t); } catch (e) {}
-        if (j && Array.isArray(j.off)) applyStock(j.off);
+        if (j && Array.isArray(j.off)) { window.__stockLoaded = true; applyStock(j.off); }
       })
       .catch(function(){});
   }
@@ -2830,7 +2856,13 @@
     tabAla.addEventListener("click", function(){ showTab("ala"); });
     tabPlans.addEventListener("click", function(){ showTab("plans"); });
 
-    function soldOut(kind, v){ return PLAN.soldOut[kind].indexOf(v) !== -1; }
+    // Plan options are switched on/off from stock.html ("Daily meal plans" section): ids plan-diet-*, plan-meals-*, plan-dur-*.
+    // Until the stock list has loaded, the built-in PLAN.soldOut list below is used.
+    function soldOut(kind, v){
+      if (window.__stockLoaded) return isOOS("plan-" + kind + "-" + v);
+      return PLAN.soldOut[kind].indexOf(v) !== -1;
+    }
+    function durOpen(x){ return !!x.active && !(window.__stockLoaded && isOOS("plan-dur-" + x.id)); }
 
     // ----- weekly menu (read from the 'Weekly menu' tab of the Google Sheet; built-in copy as a fallback)
     var today = new Date(); today.setHours(0, 0, 0, 0);
@@ -2930,21 +2962,34 @@
     $("termsPlans").innerHTML = "Summi's Daily meal plans:<ul>" + PLAN.terms.map(function(t){ return "<li>" + t.replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</li>"; }).join("") + "</ul>";
 
     // ----- controls
-    ["planDiet", "menuDiet"].forEach(function(id){
-      Array.prototype.forEach.call($(id).children, function(b){
-        if (id === "planDiet" && soldOut("diet", b.getAttribute("data-v"))) { b.innerHTML += "<small>Out of stock</small>"; b.disabled = true; }
-      });
-    });
-    Array.prototype.forEach.call($("planMeals").children, function(b){
-      if (soldOut("meals", b.getAttribute("data-v"))) { b.innerHTML += "<small>Out of stock</small>"; b.disabled = true; }
-    });
     $("planDays").innerHTML = PLAN.days.map(function(d){ return '<button type="button" data-d="' + d + '" aria-pressed="' + !!st.days[d] + '">' + d + '</button>'; }).join("");
     buildAddons("planAddons", st.addons, function(){ render(); });
     var durEl = $("planDur");
-    durEl.innerHTML = PLAN.durations.map(function(x){
-      return '<option value="' + x.id + '"' + (x.active ? "" : " disabled") + '>' + x.label + " · " + money(x.price) + " per meal" + (x.active ? "" : " (coming soon)") + "</option>";
-    }).join("");
-    durEl.value = st.dur;
+    // paints the plan options from the stock switches: chips (diet, meal time) and the plan-length list
+    function paintPlanStock(){
+      [["planDiet", "diet"], ["planMeals", "meals"]].forEach(function(g){
+        var kids = Array.prototype.slice.call($(g[0]).children);
+        kids.forEach(function(b){
+          var out = soldOut(g[1], b.getAttribute("data-v")), sm = b.querySelector("small");
+          if (sm) b.removeChild(sm);
+          if (out) b.insertAdjacentHTML("beforeend", "<small>Out of stock</small>");
+          b.disabled = out;
+        });
+        if (soldOut(g[1], st[g[1]])) {
+          var open = kids.filter(function(b){ return !b.disabled; })[0];
+          if (open) st[g[1]] = open.getAttribute("data-v");
+        }
+        kids.forEach(function(b){ b.setAttribute("aria-pressed", b.getAttribute("data-v") === st[g[1]] ? "true" : "false"); });
+      });
+      durEl.innerHTML = PLAN.durations.map(function(x){
+        var open = durOpen(x);
+        return '<option value="' + x.id + '"' + (open ? "" : " disabled") + '>' + x.label + " · " + money(x.price) + " per meal" + (x.active ? (open ? "" : " (sold out)") : " (coming soon)") + "</option>";
+      }).join("");
+      if (!durOpen(dur())) { var f = PLAN.durations.filter(durOpen)[0]; if (f) st.dur = f.id; }
+      durEl.value = st.dur;
+    }
+    paintPlanStock();
+    window.__planStock = function(){ paintPlanStock(); renderMenu(); render(); };
     var tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(0, 0, 0, 0);
     // new plans must be booked by 8 PM the day before: after 8 PM the earliest start is the day after tomorrow
     var earliest = new Date(tomorrow); if (new Date().getHours() >= PLAN.cutoffHour) earliest.setDate(earliest.getDate() + 1);
@@ -3006,7 +3051,9 @@
       if (!nameEl.value.trim()) return "Please add your name.";
       if (!isValidPhone(phoneEl.value)) return "Please enter a valid 10-digit mobile number.";
       if (!onlineAvailable) return "Online payment is being set up. Meal plans will open for booking shortly.";
-      if (!dur().active) return "This plan is not open for booking yet. Please choose the 1-day trial or the 3-day plan.";
+      if (soldOut("diet", st.diet)) return PLAN.dietLabel[st.diet] + " plans are out of stock for now. Please choose another option.";
+      if (soldOut("meals", st.meals)) return (st.meals === "Both" ? "Lunch & dinner" : st.meals) + " plans are out of stock for now. Please choose another option.";
+      if (!durOpen(dur())) return "This plan is not open for booking right now. Please choose another plan length.";
       if (!isShort() && chosenDays().length < PLAN.minDays) return "Please pick at least " + PLAN.minDays + " days.";
       if (!startEl.value || parseISO(startEl.value) < earliest) return "New plans must be booked by 8 PM the day before. Please choose a start date of " + fmt(earliest) + " or later.";
       if (parseISO(startEl.value).getDay() === 2) return "Tuesday is our weekly off — please choose another start date.";
